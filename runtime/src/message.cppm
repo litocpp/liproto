@@ -28,18 +28,34 @@ auto merge_fields(T& value, Reader& reader) -> Result<empty, Error> {
 }
 
 template<typename T>
-auto merge(T& value, slice<u8> bytes, DecodeOptions options = {}) -> Result<empty, Error> {
-    DecodeContext context(options);
+auto merge_in(T&                             value,
+              slice<u8>                      bytes,
+              ::alloc::sync::SharedAllocator string_allocator,
+              DecodeOptions                  options = {}) -> Result<empty, Error> {
+    DecodeContext context(options, rstd::move(string_allocator));
     Reader        reader(bytes, context);
     return merge_fields(value, reader);
 }
 
 template<typename T>
-auto decode(slice<u8> bytes, DecodeOptions options = {}) -> Result<T, Error> {
+auto merge(T& value, slice<u8> bytes, DecodeOptions options = {}) -> Result<empty, Error> {
+    return merge_in(value, bytes, {}, options);
+}
+
+/// Uses the supplied allocator for heap storage of allocator-aware string fields.
+template<typename T>
+auto decode_in(slice<u8>                      bytes,
+               ::alloc::sync::SharedAllocator string_allocator,
+               DecodeOptions                  options = {}) -> Result<T, Error> {
     T    value {};
-    auto result = merge(value, bytes, options);
+    auto result = merge_in(value, bytes, rstd::move(string_allocator), options);
     if (result.is_err()) return Err(result.unwrap_err());
     return Ok(rstd::move(value));
+}
+
+template<typename T>
+auto decode(slice<u8> bytes, DecodeOptions options = {}) -> Result<T, Error> {
+    return decode_in<T>(bytes, {}, options);
 }
 
 template<typename T>

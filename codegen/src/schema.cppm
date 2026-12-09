@@ -42,6 +42,7 @@ export struct ResolvedFile {
 export class Schema {
     Vec<ResolvedFile> files_;
     bool              split_implementation_ = false;
+    bool              compact_strings_      = false;
     Schema()                                = default;
     friend auto build_schema(const Request&) -> Result<Schema, String>;
 
@@ -50,15 +51,27 @@ public:
     auto operator=(Schema&&) -> Schema& = default;
     auto files() const -> slice<ResolvedFile> { return files_.as_slice(); }
     auto split_implementation() const -> bool { return split_implementation_; }
+    auto compact_strings() const -> bool { return compact_strings_; }
 };
 export auto build_schema(const Request& request) -> Result<Schema, String> {
-    auto parameter = request.parameter.as_str();
-    if (! parameter.is_empty() && parameter != "split"_str)
-        return Err(String::make("unsupported generator parameter: expected split"_str));
+    Schema schema;
+    auto   parameter = request.parameter.as_str();
+    while (! parameter.is_empty()) {
+        auto separated = parameter.split_once(","_str);
+        auto flag      = separated ? separated->template get<0>() : parameter;
+        if (flag == "split"_str && ! schema.split_implementation_)
+            schema.split_implementation_ = true;
+        else if (flag == "compact-strings"_str && ! schema.compact_strings_)
+            schema.compact_strings_ = true;
+        else
+            return Err(
+                String::make("invalid generator parameter: expected split or compact-strings"_str));
+        if (! separated) break;
+        parameter = separated->template get<1>();
+        if (parameter.is_empty()) return Err(String::make("empty generator parameter"_str));
+    }
     auto graph = DescriptorGraph::build(request);
     if (graph.is_err()) return Err(rstd::move(graph.unwrap_err()));
-    Schema schema;
-    schema.split_implementation_ = parameter == "split"_str;
     for (usize root_index {}; root_index < request.roots.len(); ++root_index) {
         auto& root = request.roots[root_index];
         for (usize previous {}; previous < root_index; ++previous)

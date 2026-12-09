@@ -47,6 +47,39 @@ TEST(Codegen, ValidatesSchemaBeforeEmission) {
     EXPECT_TRUE(build_schema(request).is_err());
 }
 
+TEST(Codegen, CompactStringsAreOptIn) {
+    Request request;
+    request.roots.push(String::make("demo.proto"_str));
+    FileDescriptor file;
+    file.name   = String::make("demo.proto"_str);
+    file.syntax = String::make("proto3"_str);
+    MessageDescriptor message;
+    message.name = String::make("Item"_str);
+    Field text;
+    text.name   = String::make("labels"_str);
+    text.number = 1;
+    text.type   = 9;
+    text.label  = 3;
+    message.fields.push(rstd::move(text));
+    file.messages.push(rstd::move(message));
+    request.files.push(rstd::move(file));
+
+    auto regular = generate(build_schema(request).unwrap());
+    ASSERT_EQ(regular.len(), usize(1));
+    EXPECT_TRUE(regular[usize(0)].content.as_str().contains("Vec<liproto::Scalar<9>::Type>"_str));
+    request.parameter = String::make("split,compact-strings"_str);
+    auto compact      = generate(build_schema(request).unwrap());
+    ASSERT_EQ(compact.len(), usize(2));
+    EXPECT_TRUE(compact[usize(0)].content.as_str().contains(
+        "Vec<liproto::Scalar<9, ::alloc::string::SmallStr>::Type>"_str));
+    EXPECT_TRUE(compact[usize(1)].content.as_str().contains(
+        "read_repeated<9, ::alloc::string::SmallStr>"_str));
+    EXPECT_TRUE(compact[usize(1)].content.as_str().contains(
+        "write_scalar<9, ::alloc::string::SmallStr>"_str));
+    request.parameter = String::make("compact-strings,compact-strings"_str);
+    EXPECT_TRUE(build_schema(request).is_err());
+}
+
 TEST(Codegen, RejectsInvalidRequestAndTraversal) {
     EXPECT_TRUE(decode_request("\x7a\xff"_bytes).is_err());
     Request request;

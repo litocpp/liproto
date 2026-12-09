@@ -33,7 +33,8 @@ enum class ErrorKind
     ResourceLimit,
     UnexpectedEndGroup,
     SizeOverflow,
-    Capacity
+    Capacity,
+    AllocationFailed
 };
 struct Error {
     ErrorKind kind;
@@ -46,9 +47,20 @@ struct DecodeOptions {
     unsigned max_depth { 100 };
 };
 struct DecodeContext {
+private:
+    ::alloc::sync::SharedAllocator string_allocator_;
+
+public:
     DecodeOptions options;
     usize         fields {};
-    explicit DecodeContext(DecodeOptions options = {}): options(options) {}
+    explicit DecodeContext(DecodeOptions                  options          = {},
+                           ::alloc::sync::SharedAllocator string_allocator = {})
+        : string_allocator_(rstd::move(string_allocator)), options(options) {}
+
+    auto string_allocator() const noexcept [[clang::lifetimebound]]
+    -> const ::alloc::sync::SharedAllocator& {
+        return string_allocator_;
+    }
 };
 
 class Reader {

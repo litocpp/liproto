@@ -1,12 +1,21 @@
 #include <rstd/test/gtest.hpp>
 import liproto;
+import rstd;
 using namespace rstd::prelude;
+using ::alloc::string::SmallStr;
+using ::alloc::sync::SharedAllocator;
 using ::alloc::vec::Vec;
 using namespace liproto;
 using rstd::literals::operator""_bytes;
+using rstd::literals::operator""_str;
 
 struct Item {
     u32 count {};
+};
+struct CompactText {
+    SmallStr                 label;
+    Vec<SmallStr>            repeated;
+    Option<Box<CompactText>> child;
 };
 namespace rstd
 {
@@ -22,6 +31,23 @@ struct Impl<liproto::Message, Item> {
     static auto encode_fields(const Item& value, Writer& writer) -> Result<empty, Error> {
         return value.count == u32() ? Result<empty, Error>(Ok(empty {}))
                                     : write_scalar<13>(u32(1), value.count, writer);
+    }
+};
+template<>
+struct Impl<liproto::Message, CompactText> {
+    static auto merge_field(CompactText& value, FieldKey key, Reader& reader)
+        -> Result<empty, Error> {
+        switch (key.number.to_primitive()) {
+        case 1: {
+            auto text = read_scalar<9, SmallStr>(key, reader);
+            if (text.is_err()) return Err(text.unwrap_err());
+            value.label = text.unwrap_unchecked();
+            return Ok(empty {});
+        }
+        case 2: return read_repeated<9, SmallStr>(value.repeated, key, reader);
+        case 3: return read_message_field(value.child, key, reader);
+        default: return reader.skip(key);
+        }
     }
 };
 } // namespace rstd
@@ -86,6 +112,45 @@ TEST(Wire, TextAndPackedBoundaries) {
     Reader        repeated("\x02\x01\x02"_bytes, limited);
     EXPECT_EQ(read_repeated<13>(values, { u32(1), WireType::Bytes }, repeated).unwrap_err().kind,
               ErrorKind::ResourceLimit);
+}
+
+TEST(Wire, CompactTextUsesAndRetainsStringAllocator) {
+    constexpr auto text   = "abcdefghijklmnopqrstuvwxyz"_str;
+    const auto     data   = "\x0a\x02"
+                            "ok"
+                            "\x12\x01"
+                            "b"
+                            "\x12\x1a"
+                            "abcdefghijklmnopqrstuvwxyz"
+                            "\x1a\x1c\x0a\x1a"
+                            "abcdefghijklmnopqrstuvwxyz"_bytes;
+    auto           budget = rstd::alloc::BudgetAllocator<>::try_make(usize(4096)).unwrap();
+    {
+        auto value = decode_in<CompactText>(data, SharedAllocator::make(budget.clone())).unwrap();
+        EXPECT_EQ(value.label.as_str(), "ok"_str);
+        ASSERT_EQ(value.repeated.len(), usize(2));
+        EXPECT_EQ(value.repeated[usize(0)].as_str(), "b"_str);
+        EXPECT_EQ(value.repeated[usize(1)].as_str(), text);
+        ASSERT_TRUE(value.child.is_some());
+        EXPECT_EQ((*value.child)->label.as_str(), text);
+        EXPECT_EQ(budget.statistics().allocations, usize(2));
+        EXPECT_TRUE(budget.statistics().live_bytes > usize());
+    }
+    EXPECT_EQ(budget.statistics().live_bytes, usize());
+
+    auto default_value = decode<CompactText>(data).unwrap();
+    EXPECT_EQ(default_value.repeated[usize(1)].as_str(), text);
+    auto tight  = rstd::alloc::BudgetAllocator<>::try_make(usize()).unwrap();
+    auto result = decode_in<CompactText>(data, SharedAllocator::make(tight.clone()));
+    ASSERT_TRUE(result.is_err());
+    EXPECT_EQ(result.unwrap_err().kind, ErrorKind::AllocationFailed);
+    EXPECT_EQ(tight.statistics().live_bytes, usize());
+    EXPECT_EQ(tight.statistics().failures, usize(1));
+    auto invalid =
+        decode_in<CompactText>("\x0a\x01\xff"_bytes, SharedAllocator::make(tight.clone()));
+    ASSERT_TRUE(invalid.is_err());
+    EXPECT_EQ(invalid.unwrap_err().kind, ErrorKind::InvalidUtf8);
+    EXPECT_EQ(tight.statistics().failures, usize(1));
 }
 
 TEST(Wire, FixedAndSignedTypes) {

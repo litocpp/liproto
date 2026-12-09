@@ -5,8 +5,11 @@ using ::alloc::string::String;
 using ::alloc::vec::Vec;
 export namespace liproto
 {
-template<unsigned Kind>
+template<unsigned Kind, typename Text = String>
 struct Scalar;
+
+template<unsigned Kind, typename Text>
+using ScalarFor = Scalar<Kind, rstd::mtp::cond<Kind == 9, Text, String>>;
 
 template<>
 struct Scalar<1> {
@@ -222,6 +225,21 @@ struct Scalar<9> {
         return writer.bytes(value.as_str().as_bytes());
     }
 };
+template<typename Text>
+struct Scalar<9, Text> {
+    using Type                     = Text;
+    static constexpr WireType wire = WireType::Bytes;
+    static auto               read(Reader& reader) -> Result<Type, Error> {
+        auto text = reader.text();
+        if (text.is_err()) return Err(text.unwrap_err());
+        auto value = Type::try_make_in(*text, reader.context().string_allocator().clone());
+        if (value.is_err()) return Err(reader.error(ErrorKind::AllocationFailed));
+        return Ok(value.unwrap_unchecked());
+    }
+    static auto write(const Type& value, Writer& writer) -> Result<empty, Error> {
+        return writer.bytes(value.as_str().as_bytes());
+    }
+};
 template<>
 struct Scalar<12> {
     using Type                     = Vec<u8>;
@@ -237,22 +255,26 @@ struct Scalar<12> {
         return writer.bytes(value.as_slice());
     }
 };
-template<unsigned Kind>
-auto read_scalar(FieldKey key, Reader& reader) -> Result<typename Scalar<Kind>::Type, Error> {
-    if (key.wire != Scalar<Kind>::wire) return Err(reader.error(ErrorKind::WrongWire, key.number));
-    return Scalar<Kind>::read(reader);
+template<unsigned Kind, typename Text = String>
+auto read_scalar(FieldKey key, Reader& reader)
+    -> Result<typename ScalarFor<Kind, Text>::Type, Error> {
+    using Codec = ScalarFor<Kind, Text>;
+    if (key.wire != Codec::wire) return Err(reader.error(ErrorKind::WrongWire, key.number));
+    return Codec::read(reader);
 }
-template<unsigned Kind>
-auto write_scalar(u32 number, const typename Scalar<Kind>::Type& value, Writer& writer)
+template<unsigned Kind, typename Text = String>
+auto write_scalar(u32 number, const typename ScalarFor<Kind, Text>::Type& value, Writer& writer)
     -> Result<empty, Error> {
-    auto key = writer.key({ number, Scalar<Kind>::wire });
+    using Codec = ScalarFor<Kind, Text>;
+    auto key    = writer.key({ number, Codec::wire });
     if (key.is_err()) return key;
-    return Scalar<Kind>::write(value, writer);
+    return Codec::write(value, writer);
 }
-template<unsigned Kind>
-auto read_repeated(Vec<typename Scalar<Kind>::Type>& values, FieldKey key, Reader& reader)
+template<unsigned Kind, typename Text = String>
+auto read_repeated(Vec<typename ScalarFor<Kind, Text>::Type>& values, FieldKey key, Reader& reader)
     -> Result<empty, Error> {
-    if constexpr (Scalar<Kind>::wire != WireType::Bytes) {
+    using Codec = ScalarFor<Kind, Text>;
+    if constexpr (Codec::wire != WireType::Bytes) {
         if (key.wire == WireType::Bytes) {
             auto bytes = reader.bytes();
             if (bytes.is_err()) return Err(bytes.unwrap_err());
@@ -261,14 +283,14 @@ auto read_repeated(Vec<typename Scalar<Kind>::Type>& values, FieldKey key, Reade
                 if (reader.context().fields >= reader.context().options.max_fields)
                     return Err(packed.error(ErrorKind::ResourceLimit));
                 ++reader.context().fields;
-                auto value = Scalar<Kind>::read(packed);
+                auto value = Codec::read(packed);
                 if (value.is_err()) return Err(value.unwrap_err());
                 values.push(rstd::move(*value));
             }
             return Ok(empty {});
         }
     }
-    auto value = read_scalar<Kind>(key, reader);
+    auto value = read_scalar<Kind, Text>(key, reader);
     if (value.is_err()) return Err(value.unwrap_err());
     values.push(rstd::move(*value));
     return Ok(empty {});
