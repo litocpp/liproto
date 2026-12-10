@@ -43,6 +43,7 @@ export class Schema {
     Vec<ResolvedFile> files_;
     bool              split_implementation_ = false;
     bool              compact_strings_      = false;
+    bool              allocator_aware_       = false;
     Schema()                                = default;
     friend auto build_schema(const Request&) -> Result<Schema, String>;
 
@@ -52,6 +53,7 @@ public:
     auto files() const -> slice<ResolvedFile> { return files_.as_slice(); }
     auto split_implementation() const -> bool { return split_implementation_; }
     auto compact_strings() const -> bool { return compact_strings_; }
+    auto allocator_aware() const -> bool { return allocator_aware_; }
 };
 export auto build_schema(const Request& request) -> Result<Schema, String> {
     Schema schema;
@@ -63,9 +65,11 @@ export auto build_schema(const Request& request) -> Result<Schema, String> {
             schema.split_implementation_ = true;
         else if (flag == "compact-strings"_str && ! schema.compact_strings_)
             schema.compact_strings_ = true;
+        else if (flag == "allocator-aware"_str && ! schema.allocator_aware_)
+            schema.allocator_aware_ = true;
         else
-            return Err(
-                String::make("invalid generator parameter: expected split or compact-strings"_str));
+            return Err(String::make(
+                "invalid generator parameter: expected split, compact-strings or allocator-aware"_str));
         if (! separated) break;
         parameter = separated->template get<1>();
         if (parameter.is_empty()) return Err(String::make("empty generator parameter"_str));

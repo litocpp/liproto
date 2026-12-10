@@ -48,20 +48,31 @@ struct DecodeOptions {
 };
 struct DecodeContext {
 private:
-    ::alloc::sync::SharedAllocator string_allocator_;
+    ::alloc::sync::SharedAllocator allocator_;
 
 public:
     DecodeOptions options;
     usize         fields {};
     explicit DecodeContext(DecodeOptions                  options          = {},
-                           ::alloc::sync::SharedAllocator string_allocator = {})
-        : string_allocator_(rstd::move(string_allocator)), options(options) {}
+                           ::alloc::sync::SharedAllocator allocator = {})
+        : allocator_(rstd::move(allocator)), options(options) {}
 
     auto string_allocator() const noexcept [[clang::lifetimebound]]
+    -> const ::alloc::sync::SharedAllocator& { return allocator_; }
+
+    auto allocator() const noexcept [[clang::lifetimebound]]
     -> const ::alloc::sync::SharedAllocator& {
-        return string_allocator_;
+        return allocator_;
     }
 };
+
+template<typename A>
+auto decode_allocator(const DecodeContext& context) -> A {
+    if constexpr (rstd::mtp::same_as<A, ::alloc::sync::SharedAllocator>)
+        return context.allocator().clone();
+    else
+        return A {};
+}
 
 class Reader {
     rstd::parse::TextCursor cursor_;
@@ -190,6 +201,18 @@ constexpr auto unzigzag(u64 value) -> i64 {
     auto bits      = value.to_primitive();
     auto magnitude = static_cast<long long>(bits >> 1);
     return i64((bits & 1) ? -magnitude - 1 : magnitude);
+}
+
+template<typename T, typename A>
+auto push_decoded(Vec<T, A>& values, T item, Reader& reader) -> Result<empty, Error> {
+    if constexpr (rstd::mtp::same_as<A, ::alloc::sync::SharedAllocator>) {
+        if (values.capacity() == usize())
+            values = Vec<T, A>::make_in(decode_allocator<A>(reader.context()));
+    }
+    if (values.try_reserve(usize(1)).is_err())
+        return Err(reader.error(ErrorKind::AllocationFailed));
+    values.push(rstd::move(item));
+    return Ok(empty {});
 }
 
 class Writer {

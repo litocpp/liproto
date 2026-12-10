@@ -72,6 +72,19 @@ message OneofNames {
         write("other.proto"_str,
               R"(syntax = "proto3"; package other; message External { uint32 value = 1; })"_str)
             .is_ok());
+    ASSERT_TRUE(write("pooled.proto"_str, R"(syntax = "proto3";
+package pooled;
+message Child { uint32 count = 1; }
+message Frame {
+  string label = 1;
+  bytes payload = 2;
+  repeated uint32 ids = 3;
+  Child child = 4;
+  repeated Child items = 5;
+  oneof selection { Child selected = 6; }
+  map<string, Child> objects = 7;
+}
+)"_str).is_ok());
     auto plugin_argument = rstd::ffi::OsString::from("--plugin=protoc-gen-liproto="_str);
     plugin_argument.push(plugin->as_os_str());
     auto generated = rstd::process::Command::make("protoc"_str)
@@ -156,11 +169,20 @@ local generated = lito.run({
 for index = 1, 4 do
   lito.target_add_generated_source(target, generated.outputs[index])
 end
+local pooled = lito.run({
+  tool = lito.tool("protoc"), tools = {lito.tool("plugin")}, cwd = ".",
+  args = {"-I.", "--plugin=protoc-gen-liproto=@TOOL:1@", "--liproto_out=split,allocator-aware:@OUTPUT_DIR@", "pooled.proto"},
+  inputs = {"pooled.proto"}, outputs = {"pooled.cppm", "pooled.cpp"},
+})
+for index = 1, 2 do
+  lito.target_add_generated_source(target, pooled.outputs[index])
+end
 )"_str)
                     .is_ok());
     ASSERT_TRUE(write("main.cpp"_str, R"(#include "oracle.hpp"
 #include <rstd/enum.hpp>
 import proto.p_demo;
+import proto.p_pooled;
 import rstd;
 using namespace rstd::prelude;
 using rstd::literals::operator""_bytes;
@@ -175,7 +197,52 @@ static_assert(rstd::mtp::same_as<decltype(rstd::declval<const Selection&>().as_f
 static_assert(rstd::mtp::same_as<decltype(rstd::declval<Selection&&>().as_first()), u32&&>);
 static_assert(rstd::mtp::same_as<decltype(rstd::declval<const Selection&&>().as_first()), const u32&&>);
 static_assert(!rstd::mtp::copy<Selection> && rstd::mtp::move<Selection>);
+bool check_pooled_storage() {
+    using Frame = p_pooled::M_Frame;
+    using Child = p_pooled::M_Child;
+    using SharedAllocator = rstd::alloc::SharedAllocator;
+    using ChildBox = Box<Child, SharedAllocator>;
+    constexpr auto text = "abcdefghijklmnopqrstuvwxyz"_str;
+    auto output_budget = rstd::alloc::BudgetAllocator<>::try_make(usize(4096)).unwrap();
+    auto storage_budget = rstd::alloc::BudgetAllocator<>::try_make(usize(4096)).unwrap();
+    auto allocator = SharedAllocator::make(storage_budget.clone());
+    auto frame = Frame::make_in({});
+    frame.f_label = rstd::string::SmallStr::make(text);
+    frame.f_payload.extend_from_slice("binary"_bytes);
+    frame.f_ids.push(u32(150));
+    frame.f_child = Some(ChildBox::make_in({}, Child{ .f_count = u32(1) }));
+    frame.f_items.push(ChildBox::make_in({}, Child{ .f_count = u32(2) }));
+    frame.o_selection = Some(Frame::C_o_selection::make_selected(
+        ChildBox::make_in({}, Child{ .f_count = u32(3) })));
+    frame.f_objects.insert(rstd::string::SmallStr::make(text),
+                           ChildBox::make_in({}, Child{ .f_count = u32(4) }));
+    const auto regular = liproto::encode_to_vec(frame).unwrap();
+    {
+        auto enc_alloc = SharedAllocator::make(output_budget.clone());
+        auto encoded = liproto::encode_to_vec_in(frame, rstd::move(enc_alloc)).unwrap();
+        if (encoded.as_slice() != regular.as_slice() ||
+            output_budget.statistics().live_bytes != encoded.len()) return false;
+        auto decoded = liproto::decode_in<Frame>(encoded.as_slice(), allocator.clone());
+        if (decoded.is_err() || decoded->f_label.as_str() != text ||
+            decoded->f_payload.as_slice() != "binary"_bytes ||
+            decoded->f_ids.len() != usize(1) || decoded->f_ids[usize()] != u32(150) ||
+            ! decoded->f_child || (*decoded->f_child)->f_count != u32(1) ||
+            decoded->f_items.len() != usize(1) || decoded->f_items[usize()]->f_count != u32(2) ||
+            ! decoded->o_selection || ! decoded->o_selection->is_selected() ||
+            decoded->o_selection->as_selected()->f_count != u32(3)) return false;
+        auto entry = decoded->f_objects.get(rstd::string::SmallStr::make(text));
+        if (! entry || (**entry)->f_count != u32(4) ||
+            storage_budget.statistics().allocations != usize(10)) return false;
+    }
+    if (storage_budget.statistics().live_bytes != usize() ||
+        output_budget.statistics().live_bytes != usize()) return false;
+    auto tight = rstd::alloc::BudgetAllocator<>::try_make(usize()).unwrap();
+    auto rejected = liproto::decode_in<Frame>(regular.as_slice(), SharedAllocator::make(tight.clone()));
+    return rejected.is_err() && rejected.unwrap_err().kind == liproto::ErrorKind::AllocationFailed &&
+           tight.statistics().live_bytes == usize();
+}
 int main() {
+    if (!check_pooled_storage()) return 39;
     auto empty = liproto::decode<p_demo::M_Empty>(""_bytes);
     if (empty.is_err() || liproto::encoded_len(*empty).unwrap() != usize()) return 18;
     auto decoded = liproto::decode<p_demo::M_Sample>(ORACLE_BYTES);

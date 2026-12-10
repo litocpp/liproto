@@ -18,36 +18,45 @@ auto decimal(unsigned value) -> String {
     while (length) result.push_ascii(digits[--length]);
     return result;
 }
-auto scalar_arguments(unsigned kind, bool compact_strings) -> String {
+auto scalar_arguments(unsigned kind, const Schema& schema) -> String {
     auto arguments = decimal(kind);
-    if (kind == 9 && compact_strings) arguments.push_str(", ::alloc::string::SmallStr"_str);
+    if (kind == 9 && (schema.compact_strings() || schema.allocator_aware()))
+        arguments.push_str(", ::alloc::string::SmallStr"_str);
+    if (kind == 12 && schema.allocator_aware())
+        arguments.push_str(", ::alloc::sync::SharedAllocator"_str);
     return arguments;
 }
-auto field_type(const ResolvedField& field, bool compact_strings) -> String {
+auto field_type(const ResolvedField& field, const Schema& schema) -> String {
     String type;
     if (field.kind == 11) {
         type.push_str("::alloc::boxed::Box<"_str);
         type.push_str(field.message_type.as_str());
+        if (schema.allocator_aware()) type.push_str(", ::alloc::sync::SharedAllocator"_str);
         type.push_str(">"_str);
     } else {
         type.push_str("liproto::Scalar<"_str);
-        type.push_str(scalar_arguments(field.kind, compact_strings).as_str());
+        type.push_str(scalar_arguments(field.kind, schema).as_str());
         type.push_str(">::Type"_str);
     }
     return type;
 }
-auto map_arguments(const ResolvedField& field, bool compact_strings) -> String {
+auto map_arguments(const ResolvedField& field, const Schema& schema) -> String {
     auto arguments = decimal(field.map_key);
     arguments.push_str(", "_str);
     arguments.push_str(decimal(field.map_value).as_str());
+    bool compact = (schema.compact_strings() || schema.allocator_aware()) &&
+                   (field.map_key == 9 || field.map_value == 9);
     if (field.map_value == 11) {
         arguments.push_str(", "_str);
         arguments.push_str(field.message_type.as_str());
+    } else if (compact || schema.allocator_aware()) {
+        arguments.push_str(", rstd::empty"_str);
     }
-    if (compact_strings && (field.map_key == 9 || field.map_value == 9)) {
-        if (field.map_value != 11) arguments.push_str(", rstd::empty"_str);
+    if (compact)
         arguments.push_str(", ::alloc::string::SmallStr"_str);
-    }
+    else if (schema.allocator_aware())
+        arguments.push_str(", ::alloc::string::String"_str);
+    if (schema.allocator_aware()) arguments.push_str(", ::alloc::sync::SharedAllocator"_str);
     return arguments;
 }
 template<class... Parts>
@@ -58,7 +67,7 @@ void emit_oneof(String&                text,
                 String*                implementation,
                 const ResolvedMessage& message,
                 const ResolvedField&   first,
-                bool                   compact_strings) {
+                const Schema&          schema) {
     auto name = String::make("C_"_str);
     name.push_str(first.oneof.as_str());
     String qualified;
@@ -88,7 +97,7 @@ void emit_oneof(String&                text,
              "rstd::choice_case<Tag::"_str,
              field.variant.as_str(),
              ", "_str,
-             field_type(field, compact_strings).as_str(),
+             field_type(field, schema).as_str(),
              ">"_str);
     }
     constexpr auto constructor = "(Storage storage)"_str;
@@ -150,7 +159,7 @@ void emit_oneof(String&                text,
     for (auto& field : message.fields) {
         if (field.oneof != first.oneof) continue;
         auto variant        = field.variant.as_str();
-        auto type           = field_type(field, compact_strings);
+        auto type           = field_type(field, schema);
         auto make_signature = [&](String& output) {
             emit(output,
                  "make_"_str,
@@ -236,7 +245,7 @@ void emit_oneof(String&                text,
 void emit_types(String&             text,
                 String*             implementation,
                 const ResolvedFile& file,
-                bool                compact_strings) {
+                const Schema&       schema) {
     emit(text, "export namespace "_str, file.cpp_namespace.as_str(), " {\n"_str);
     if (implementation)
         emit(*implementation, "namespace "_str, file.cpp_namespace.as_str(), " {\n"_str);
@@ -299,13 +308,13 @@ void emit_types(String&             text,
             for (usize j {}; j < i; ++j)
                 if (message.fields[j].oneof == field.oneof) prior = true;
             if (prior) continue;
-            emit_oneof(text, implementation, message, field, compact_strings);
+            emit_oneof(text, implementation, message, field, schema);
         }
         for (auto& field : message.fields) {
             if (! field.oneof.as_str().is_empty()) continue;
             if (field.map_key) {
                 text.push_str("    liproto::Map<"_str);
-                text.push_str(map_arguments(field, compact_strings).as_str());
+                text.push_str(map_arguments(field, schema).as_str());
                 text.push_str("> "_str);
                 text.push_str(field.name.as_str());
                 text.push_str(" {};\n"_str);
@@ -316,11 +325,32 @@ void emit_types(String&             text,
                 text.push_str("::alloc::vec::Vec<"_str);
             else if (field.optional)
                 text.push_str("Option<"_str);
-            text.push_str(field_type(field, compact_strings).as_str());
+            text.push_str(field_type(field, schema).as_str());
+            if (field.repeated && schema.allocator_aware())
+                text.push_str(", ::alloc::sync::SharedAllocator"_str);
             if (field.repeated || field.optional) text.push_str(">"_str);
             text.push_str(" "_str);
             text.push_str(field.name.as_str());
             text.push_str(" {};\n"_str);
+        }
+        if (schema.allocator_aware()) {
+            emit(text,
+                 "    static auto make_in(::alloc::sync::SharedAllocator allocator [[maybe_unused]]) -> "_str,
+                 message.name.as_str(),
+                 " {\n        "_str,
+                 message.name.as_str(),
+                 " value{};\n"_str);
+            for (const auto& field : message.fields) {
+                if (! field.repeated && ! field.map_key) continue;
+                if (! field.oneof.as_str().is_empty()) continue;
+                emit(text,
+                     "        value."_str,
+                     field.name.as_str(),
+                     " = decltype(value."_str,
+                     field.name.as_str(),
+                     ")::make_in(allocator.clone());\n"_str);
+            }
+            text.push_str("        return value;\n    }\n"_str);
         }
         text.push_str("};\n"_str);
     }
@@ -331,7 +361,7 @@ void emit_codec(String&                interface,
                 String*                implementation,
                 const ResolvedMessage& message,
                 ref<str>               cpp_namespace,
-                bool                   compact_strings) {
+                const Schema&          schema) {
     String type;
     emit(type, "::"_str, cpp_namespace, "::"_str, message.name.as_str());
     String specialization;
@@ -358,13 +388,13 @@ void emit_codec(String&                interface,
         "(T& value, liproto::FieldKey key, liproto::Reader& reader) -> Result<empty, liproto::Error>"_str);
     text.push_str(" {\n        switch (key.number.to_primitive()) {\n"_str);
     for (auto& field : message.fields) {
-        auto kind = scalar_arguments(field.kind, compact_strings);
+        auto kind = scalar_arguments(field.kind, schema);
         text.push_str("        case "_str);
         text.push_str(decimal(field.number).as_str());
         text.push_str(": {\n"_str);
         if (field.map_key) {
             text.push_str("            return liproto::read_map<"_str);
-            text.push_str(map_arguments(field, compact_strings).as_str());
+            text.push_str(map_arguments(field, schema).as_str());
             text.push_str(">(value."_str);
             text.push_str(field.name.as_str());
             text.push_str(", key, reader);\n"_str);
@@ -381,10 +411,10 @@ void emit_codec(String&                interface,
                 text.push_str(field.oneof.as_str());
                 text.push_str("->as_"_str);
                 text.push_str(field.variant.as_str());
-                text.push_str("(), reader);\n            auto item = "_str);
-                text.push_str(field_type(field, compact_strings).as_str());
+                text.push_str("(), reader);\n            auto result = liproto::read_boxed_message<"_str);
+                text.push_str(field_type(field, schema).as_str());
                 text.push_str(
-                    "::make();\n            auto result = liproto::merge_message(*item, reader);\n            if (result.is_err()) return result;\n"_str);
+                    ">(reader);\n            if (result.is_err()) return Err(result.unwrap_err());\n            auto item = result.unwrap_unchecked();\n"_str);
             } else {
                 text.push_str("            auto result = liproto::read_scalar<"_str);
                 text.push_str(kind.as_str());
@@ -440,7 +470,7 @@ void emit_codec(String&                interface,
         }
         if (field.map_key) {
             text.push_str("        { auto result = liproto::write_map<"_str);
-            text.push_str(map_arguments(field, compact_strings).as_str());
+            text.push_str(map_arguments(field, schema).as_str());
             text.push_str(">(u32("_str);
             text.push_str(decimal(field.number).as_str());
             text.push_str("), value."_str);
@@ -490,7 +520,7 @@ void emit_codec(String&                interface,
                 "), liproto::WireType::Bytes});\n            if (result.is_err()) return result;\n            result = liproto::encode_message("_str);
         } else {
             text.push_str("            auto result = liproto::write_scalar<"_str);
-            text.push_str(scalar_arguments(field.kind, compact_strings).as_str());
+            text.push_str(scalar_arguments(field.kind, schema).as_str());
             text.push_str(">(u32("_str);
             text.push_str(decimal(field.number).as_str());
             text.push_str("), "_str);
@@ -524,11 +554,11 @@ export auto generate(const Schema& schema) -> Vec<GeneratedFile> {
                  file.module.as_str(),
                  ";\nusing namespace rstd::prelude;\n\n"_str);
         auto* body = split ? &implementation : nullptr;
-        emit_types(text, body, file, schema.compact_strings());
+        emit_types(text, body, file, schema);
         text.push_str("\nexport namespace rstd {\n"_str);
         if (split) implementation.push_str("\nnamespace rstd {\n"_str);
         for (auto& message : file.messages)
-            emit_codec(text, body, message, file.cpp_namespace.as_str(), schema.compact_strings());
+            emit_codec(text, body, message, file.cpp_namespace.as_str(), schema);
         text.push_str("}\n"_str);
         files.push(GeneratedFile { String::make(file.path.as_str()), rstd::move(text) });
         if (split) {
