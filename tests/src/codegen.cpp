@@ -76,7 +76,7 @@ TEST(Codegen, CompactStringsAreOptIn) {
         "read_repeated<9, ::alloc::string::SmallStr>"_str));
     EXPECT_TRUE(compact[usize(1)].content.as_str().contains(
         "write_scalar<9, ::alloc::string::SmallStr>"_str));
-    request.parameter = String::make("split,allocator-aware"_str);
+    request.parameter    = String::make("split,allocator-aware"_str);
     auto allocator_aware = generate(build_schema(request).unwrap());
     ASSERT_EQ(allocator_aware.len(), usize(2));
     EXPECT_TRUE(allocator_aware[usize(0)].content.as_str().contains(

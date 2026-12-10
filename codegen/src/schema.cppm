@@ -43,7 +43,7 @@ export class Schema {
     Vec<ResolvedFile> files_;
     bool              split_implementation_ = false;
     bool              compact_strings_      = false;
-    bool              allocator_aware_       = false;
+    bool              allocator_aware_      = false;
     Schema()                                = default;
     friend auto build_schema(const Request&) -> Result<Schema, String>;
 

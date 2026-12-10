@@ -70,7 +70,7 @@ auto merge_message(T& value, Reader& parent) -> Result<empty, Error> {
 
 template<typename Box>
 auto read_boxed_message(Reader& reader) -> Result<Box, Error> {
-    using A = rstd::mtp::rm_cvf<decltype(rstd::declval<const Box&>().allocator())>;
+    using A      = rstd::mtp::rm_cvf<decltype(rstd::declval<const Box&>().allocator())>;
     auto message = Box::try_make_in(decode_allocator<A>(reader.context()));
     if (message.is_err()) return Err(reader.error(ErrorKind::AllocationFailed));
     auto result = merge_message(**message, reader);
@@ -91,7 +91,7 @@ auto read_message_field(Option<::alloc::boxed::Box<T, A>>& value, FieldKey key, 
 
 template<typename T, typename BoxAlloc, typename VecAlloc>
 auto read_message_field(Vec<::alloc::boxed::Box<T, BoxAlloc>, VecAlloc>& value,
-                        FieldKey key,
+                        FieldKey                                         key,
                         Reader& reader) -> Result<empty, Error> {
     if (key.wire != WireType::Bytes) return Err(reader.error(ErrorKind::WrongWire, key.number));
     auto message = read_boxed_message<::alloc::boxed::Box<T, BoxAlloc>>(reader);
@@ -135,7 +135,7 @@ auto encode_to_vec_in(const T& value, A allocator, usize limit = usize(64 * 1024
     if (bytes.is_err()) return Err(Error { ErrorKind::AllocationFailed });
     bytes->resize(*length, u8());
     Writer writer(bytes->deref_mut());
-    auto result = rstd::Impl<Message, T>::encode_fields(value, writer);
+    auto   result = rstd::Impl<Message, T>::encode_fields(value, writer);
     if (result.is_err()) return Err(result.unwrap_err());
     return Ok(rstd::move(bytes).unwrap());
 }

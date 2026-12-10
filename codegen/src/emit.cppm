@@ -334,12 +334,13 @@ void emit_types(String&             text,
             text.push_str(" {};\n"_str);
         }
         if (schema.allocator_aware()) {
-            emit(text,
-                 "    static auto make_in(::alloc::sync::SharedAllocator allocator [[maybe_unused]]) -> "_str,
-                 message.name.as_str(),
-                 " {\n        "_str,
-                 message.name.as_str(),
-                 " value{};\n"_str);
+            emit(
+                text,
+                "    static auto make_in(::alloc::sync::SharedAllocator allocator [[maybe_unused]]) -> "_str,
+                message.name.as_str(),
+                " {\n        "_str,
+                message.name.as_str(),
+                " value{};\n"_str);
             for (const auto& field : message.fields) {
                 if (! field.repeated && ! field.map_key) continue;
                 if (! field.oneof.as_str().is_empty()) continue;
@@ -411,7 +412,8 @@ void emit_codec(String&                interface,
                 text.push_str(field.oneof.as_str());
                 text.push_str("->as_"_str);
                 text.push_str(field.variant.as_str());
-                text.push_str("(), reader);\n            auto result = liproto::read_boxed_message<"_str);
+                text.push_str(
+                    "(), reader);\n            auto result = liproto::read_boxed_message<"_str);
                 text.push_str(field_type(field, schema).as_str());
                 text.push_str(
                     ">(reader);\n            if (result.is_err()) return Err(result.unwrap_err());\n            auto item = result.unwrap_unchecked();\n"_str);

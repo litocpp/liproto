@@ -242,13 +242,14 @@ struct Scalar<9, Text> {
 };
 template<typename Storage>
 struct Scalar<12, Storage> {
-    using A = rstd::mtp::cond<rstd::mtp::same_as<Storage, String>, ::alloc::Global, Storage>;
+    using A    = rstd::mtp::cond<rstd::mtp::same_as<Storage, String>, ::alloc::Global, Storage>;
     using Type = Vec<u8, A>;
     static constexpr WireType wire = WireType::Bytes;
-    static auto read(Reader& reader) -> Result<Type, Error> {
+    static auto               read(Reader& reader) -> Result<Type, Error> {
         auto bytes = reader.bytes();
         if (bytes.is_err()) return Err(bytes.unwrap_err());
-        auto result = Type::try_with_capacity_in(bytes->len(), decode_allocator<A>(reader.context()));
+        auto result =
+            Type::try_with_capacity_in(bytes->len(), decode_allocator<A>(reader.context()));
         if (result.is_err()) return Err(reader.error(ErrorKind::AllocationFailed));
         result->extend_from_slice(*bytes);
         return Ok(result.unwrap_unchecked());
@@ -274,9 +275,8 @@ auto write_scalar(u32 number, const typename ScalarFor<Kind, Text>::Type& value,
 }
 template<unsigned Kind, typename Text = String, typename A>
 auto read_repeated(Vec<typename ScalarFor<Kind, Text>::Type, A>& values,
-                   FieldKey key,
-                   Reader& reader)
-    -> Result<empty, Error> {
+                   FieldKey                                      key,
+                   Reader&                                       reader) -> Result<empty, Error> {
     using Codec = ScalarFor<Kind, Text>;
     if constexpr (Codec::wire != WireType::Bytes) {
         if (key.wire == WireType::Bytes) {

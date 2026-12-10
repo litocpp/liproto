@@ -53,12 +53,14 @@ private:
 public:
     DecodeOptions options;
     usize         fields {};
-    explicit DecodeContext(DecodeOptions                  options          = {},
+    explicit DecodeContext(DecodeOptions                  options   = {},
                            ::alloc::sync::SharedAllocator allocator = {})
         : allocator_(rstd::move(allocator)), options(options) {}
 
     auto string_allocator() const noexcept [[clang::lifetimebound]]
-    -> const ::alloc::sync::SharedAllocator& { return allocator_; }
+    -> const ::alloc::sync::SharedAllocator& {
+        return allocator_;
+    }
 
     auto allocator() const noexcept [[clang::lifetimebound]]
     -> const ::alloc::sync::SharedAllocator& {

@@ -9,7 +9,7 @@ export namespace liproto
 template<unsigned Kind, typename M, typename Text = String, typename A = ::alloc::Global>
 struct MapValue {
     using Storage = rstd::mtp::cond<Kind == 12, A, Text>;
-    using Type = typename ScalarFor<Kind, Storage>::Type;
+    using Type    = typename ScalarFor<Kind, Storage>::Type;
     static auto make(Reader&) -> Result<Type, Error> { return Ok(Type {}); }
     static auto read(Type& value, FieldKey key, Reader& reader) -> Result<empty, Error> {
         auto parsed = read_scalar<Kind, Storage>(key, reader);
@@ -39,11 +39,20 @@ struct MapValue<11, M, Text, A> {
         return encode_message(*value, writer);
     }
 };
-template<unsigned KeyKind, unsigned ValueKind, typename M = empty, typename Text = String, typename A = ::alloc::Global>
+template<unsigned KeyKind,
+         unsigned ValueKind,
+         typename M    = empty,
+         typename Text = String,
+         typename A    = ::alloc::Global>
 using Map = ::alloc::collections::BTreeMap<typename ScalarFor<KeyKind, Text>::Type,
-                                           typename MapValue<ValueKind, M, Text, A>::Type, A>;
+                                           typename MapValue<ValueKind, M, Text, A>::Type,
+                                           A>;
 
-template<unsigned KeyKind, unsigned ValueKind, typename M = empty, typename Text = String, typename A = ::alloc::Global>
+template<unsigned KeyKind,
+         unsigned ValueKind,
+         typename M    = empty,
+         typename Text = String,
+         typename A    = ::alloc::Global>
 auto read_map(Map<KeyKind, ValueKind, M, Text, A>& map, FieldKey key, Reader& reader)
     -> Result<empty, Error> {
     if (key.wire != WireType::Bytes) return Err(reader.error(ErrorKind::WrongWire));
@@ -53,7 +62,7 @@ auto read_map(Map<KeyKind, ValueKind, M, Text, A>& map, FieldKey key, Reader& re
         return Err(reader.error(ErrorKind::DepthLimit));
     Reader entry(*bytes, reader.context(), reader.offset() - bytes->len(), reader.depth() + 1);
     typename ScalarFor<KeyKind, Text>::Type entry_key {};
-    auto value = MapValue<ValueKind, M, Text, A>::make(entry);
+    auto                                    value = MapValue<ValueKind, M, Text, A>::make(entry);
     if (value.is_err()) return Err(value.unwrap_err());
     while (! entry.empty()) {
         auto field = entry.key();
@@ -70,14 +79,20 @@ auto read_map(Map<KeyKind, ValueKind, M, Text, A>& map, FieldKey key, Reader& re
         }
     }
     if constexpr (rstd::mtp::same_as<A, ::alloc::sync::SharedAllocator>) {
-        if (map.is_empty()) map = Map<KeyKind, ValueKind, M, Text, A>::make_in(decode_allocator<A>(reader.context()));
+        if (map.is_empty())
+            map =
+                Map<KeyKind, ValueKind, M, Text, A>::make_in(decode_allocator<A>(reader.context()));
     }
     auto result = map.try_insert(rstd::move(entry_key), value.unwrap_unchecked());
     if (result.is_err()) return Err(reader.error(ErrorKind::AllocationFailed));
     return Ok(empty {});
 }
 
-template<unsigned KeyKind, unsigned ValueKind, typename M = empty, typename Text = String, typename A = ::alloc::Global>
+template<unsigned KeyKind,
+         unsigned ValueKind,
+         typename M    = empty,
+         typename Text = String,
+         typename A    = ::alloc::Global>
 auto write_map(u32 number, const Map<KeyKind, ValueKind, M, Text, A>& map, Writer& writer)
     -> Result<empty, Error> {
     for (auto [key, value] : map.iter()) {

@@ -84,7 +84,8 @@ message Frame {
   oneof selection { Child selected = 6; }
   map<string, Child> objects = 7;
 }
-)"_str).is_ok());
+)"_str)
+                    .is_ok());
     auto plugin_argument = rstd::ffi::OsString::from("--plugin=protoc-gen-liproto="_str);
     plugin_argument.push(plugin->as_os_str());
     auto generated = rstd::process::Command::make("protoc"_str)
