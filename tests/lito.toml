@@ -14,4 +14,4 @@ liproto = { workspace = true }
 liproto-codegen = { workspace = true }
 rstd-std = { workspace = true }
 rstd-test = { workspace = true }
-rstd-nostd = { workspace = true }
+rstd-nostd = { workspace = true, usage = "link", condition = "!build.link-stdlib" }

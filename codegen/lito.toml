@@ -11,9 +11,10 @@ archive = "liproto.codegen"
 
 [[bin]]
 name = "protoc-gen-liproto"
+link-stdlib = false
 sources = ["src/main.cpp"]
 host-tool = true
 
 [dependencies]
 liproto = { workspace = true, pub = true }
-rstd-nostd = { workspace = true }
+rstd-nostd = { workspace = true, usage = "link", condition = "!build.link-stdlib" }
