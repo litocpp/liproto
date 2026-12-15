@@ -50,7 +50,7 @@ auto decode_in(slice<u8>                      bytes,
     T    value {};
     auto result = merge_in(value, bytes, rstd::move(allocator), options);
     if (result.is_err()) return Err(result.unwrap_err());
-    return Ok(rstd::move(value));
+    return Ok<T, Error>(rstd::move(value));
 }
 
 template<typename T>
@@ -75,7 +75,7 @@ auto read_boxed_message(Reader& reader) -> Result<Box, Error> {
     if (message.is_err()) return Err(reader.error(ErrorKind::AllocationFailed));
     auto result = merge_message(**message, reader);
     if (result.is_err()) return Err(result.unwrap_err());
-    return Ok(message.unwrap_unchecked());
+    return Ok<Box, Error>(message.unwrap_unchecked());
 }
 
 template<typename T, typename A>
@@ -157,6 +157,6 @@ auto decode_length_delimited(Reader& reader) -> Result<T, Error> {
     T    value {};
     auto result = merge_message(value, reader);
     if (result.is_err()) return Err(result.unwrap_err());
-    return Ok(rstd::move(value));
+    return Ok<T, Error>(rstd::move(value));
 }
 } // namespace liproto
