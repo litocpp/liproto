@@ -292,5 +292,5 @@ struct Impl<fmt::Display, liproto::Error> : ImplBase<liproto::Error> {
 template<>
 struct Impl<fmt::Debug, liproto::Error> : Impl<fmt::Display, liproto::Error> {};
 template<>
-struct Impl<error::Error, liproto::Error> : DefaultInImpl<error::Error, liproto::Error> {};
+struct Impl<error::Error, liproto::Error> {};
 } // namespace rstd
